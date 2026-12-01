@@ -98,6 +98,7 @@ export type Arguments = {
     TileSize: UDim2,
     SliceCenter: Rect,
     SliceScale: number,
+    LoadAssetInfo: boolean,
     ResampleMode: Enum.ResamplerMode,
 
     SpanAvailWidth: boolean,

@@ -295,6 +295,7 @@ export type Image = Widget & {
         SliceCenter: Rect?,
         SliceScale: number?,
         ResampleMode: Enum.ResamplerMode?,
+        LoadAssetInfo: boolean?,
     },
 } & Hovered
 
