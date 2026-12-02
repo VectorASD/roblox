@@ -281,46 +281,44 @@ return function(Iris: Types.Internal, widgets: Types.WidgetUtility)
     }
 
     local function assetInfoHandler(thisWidget: Types.ImageButton, ok: boolean, info: { [string]: any }, msg: string?)
+        local badges = {}
         if ok then
             thisWidget._info = info
-            local assetType = Enum.AssetType:FromValue(info.AssetTypeId)
-            -- print("RESULT:", info, msg, assetType)
-            if info.IsForSale then
-                local price  = info.PriceInRobux or '?'
-                local price2 = info.UserBasePriceInRobux or '?'
-                if price ~= price2 then
-                    thisWidget._badges = {
-                        { image = "rbxasset://textures/ui/common/robux@3x.png", },
-                        { text = price, strikethrough = true, color = Color3.fromRGB(255, 0, 0) },
-                        { text = price2 },
-                    }
-                else
-                    thisWidget._badges = {
-                        { image = "rbxasset://textures/ui/common/robux@3x.png", },
-                        { text = price2 },
-                    }
+            local assetType = info.AssetType and Enum.AssetType:FromName(info.AssetType)
+            print("RESULT:", info.Name, info, msg, assetType)
+
+            if info.Owned then
+                table.insert(badges, { text = "owned" })
+            end
+
+            if not info.IsOffSale and info.Price then
+                local price  = info.LowestPrice or info.Price
+                local base   = info.Price
+
+                table.insert(badges, { image = "rbxasset://textures/ui/common/robux@3x.png" })
+                if price ~= base then
+                    table.insert(badges, { text = base, strikethrough = true, color = Color3.fromRGB(255, 0, 0) })
                 end
+                table.insert(badges, { text = price })
             elseif NonPurchasableAssets[assetType] then
-                thisWidget._badges = {
-                    { image = "rbxassetid://71273611803297", rect = Rect.new(256, 352, 256+16, 352+16), },
-                }
-            else
+                table.insert(badges, { image = "rbxassetid://71273611803297", rect = Rect.new(256, 352, 256+16, 352+16) })  -- Цепь
+            end
+
+            if info.IsOffSale then
                 ok = false
-                msg = "not for sale"
+                msg = (if info.Owned then "|" else "") .. "not for sale"
             end
         end
         if not ok then
             if msg == "forbidden" then
-                thisWidget._badges = {
-                    { image = "rbxassetid://71273611803297", rect = Rect.new(192, 304, 192+16, 304+16), },
-                }
+                table.insert(badges, { image = "rbxassetid://71273611803297", rect = Rect.new(192, 304, 192+16, 304+16) })  -- Красный '!'
             else
-                thisWidget._badges = {
-                    { text = msg },
-                    { image = "rbxassetid://71273611803297", rect = Rect.new(128, 304, 128+16, 304+16), },
-                }
+                table.insert(badges, { text = msg })
+                table.insert(badges, { image = "rbxassetid://71273611803297", rect = Rect.new(128, 304, 128+16, 304+16) })  -- Предупреждение
             end
         end
+
+        thisWidget._badges = badges
         buildBadges(thisWidget)
     end
 
@@ -444,6 +442,18 @@ return function(Iris: Types.Internal, widgets: Types.WidgetUtility)
 
                 if thisWidget.arguments.LoadAssetInfo ~= false then
                     NetAPI.getAssetInfo(imgArg, function(ok: boolean, info: { [string]: any }, msg: string?)
+                        assetInfoHandler(thisWidget, ok, info, msg)
+                    end)
+                end
+            elseif type(imgArg) == "string" and imgArg:sub(1, 7) == "bundle:" then
+                local bundleId = tonumber(imgArg:sub(8))
+
+                local size = getImageSize(Button)
+                local thumbSize = if size > 150 then 420 else 150
+                Image.Image = string.format("rbxthumb://type=BundleThumbnail&id=%d&w=%d&h=%d", bundleId, thumbSize, thumbSize)
+
+                if thisWidget.arguments.LoadAssetInfo ~= false then
+                    NetAPI.getBundleInfo(bundleId, function(ok: boolean, info: { [string]: any }, msg: string?)
                         assetInfoHandler(thisWidget, ok, info, msg)
                     end)
                 end
