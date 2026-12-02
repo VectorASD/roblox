@@ -1,15 +1,16 @@
 from struct import unpack
 from io import BytesIO
 from math import sin, cos
-from collections import deque
+from collections import deque, Counter
 
-import lz4.block  # pip install lz4
+import lz4.block    # pip install lz4
+import numpy as np  # pip install numpy
 
 
 def exit(*a, **kw):
-    print("Error:", *a, **kw)
-    # input("Enter...")
-    __builtins__.exit(*a, **kw)
+    if a:
+        print("Error:", *a, **kw)
+    __builtins__["exit"]()
 
 # структура rbxm (Roblox Binary Model Format): https://dom.rojo.space/binary.html#byte-interleaving
 # чей-то уже существующий python-вариант парсера rbxm: https://github.com/tapple/pyrxbm/blob/main/pyrxbm/binary.py
@@ -28,7 +29,7 @@ def exit(*a, **kw):
 
 
 
-def String(content, bin=True) -> bytes|str: # 0x01
+def String(content, bin=True) -> bytes|str:
     L = unpack("<I", content.read(4))[0]
     str: bytes = content.read(L)
     if len(str) < L:
@@ -37,14 +38,18 @@ def String(content, bin=True) -> bytes|str: # 0x01
         return str
     return str.decode("utf-8")
 
-def Bool(content, count): # 0x02
+def StringArray(content, count):  # 0x01
+    # return [String(content) for i in range(count)]
+    return [content.read(unpack("<I", content.read(4))[0]) for i in range(count)]
+
+def Bool(content, count):  # 0x02
     arr = content.read(count)
     for byte in arr:
         if byte not in range(2):
             exit("Недопустимое Bool-значение: %s" % byte)
     return map(bool, arr)
 
-def Int32(content, count): # 0x03
+def Int32(content, count):  # 0x03
     data = b"".join(map(bytes, zip(*(content.read(count) for i in range(4)))))
     referents = tuple((x >> 1) ^ -(x & 1) for x in unpack(">%sI" % count, data))
     return referents
@@ -61,36 +66,46 @@ def Float(bytes):
     return unpack(">f", ((x & 1) << 31 | x >> 1).to_bytes(4, "big"))[0]
 #print(Float(bytes.fromhex("7c400001"))) # -0.15625 ok!
 #exit()
-def Float32(content, count): # 0x04
-    return (Float(bytes(i)) for i in zip(*(content.read(count) for i in range(4))))
+def Float32(content, count):  # 0x04 - ротированные f32, интерливинг по колонкам
+    # А было так:
+    # return [Float(bytes(i)) for i in zip(*(content.read(count) for i in range(4)))]
 
-def Float64(content, count): # 0x05
+    raw = np.frombuffer(content.read(count * 4), dtype=np.uint8)
+    cols = raw.reshape(4, count).astype(np.uint32)
+    x = cols[0] << 24 | cols[1] << 16 | cols[2] << 8 | cols[3]
+    x = x >> 1 | (x & 1) << 31        # та же ротация: знак уезжает в старший бит
+    return x.view(np.float32).tolist()
+
+def Float64(content, count):  # 0x05
     return unpack("<%sd" % count, content.read(count * 8))
 
-def UDim(content, count): # 0x06
+def UDim(content, count):  # 0x06
     scale = Float32(content, count)
     offset = Int32(content, count)
     return zip(scale, offset)
 
-def UDim2(content, count): # 0x07
+def UDim2(content, count):  # 0x07
     scale = Float32(content, count)
     scale2 = Float32(content, count)
     offset = Int32(content, count)
     offset2 = Int32(content, count)
     return zip(zip(scale, offset), zip(scale2, offset2))
 
-def Color3(content, count): # 0x0c
+def BrickColor(content, count):  # 0x0b
+    return Int32(content, count)  # допустимые значения: 1 <= v <= 1032 с дырками
+
+def Color3(content, count):  # 0x0c
     R = Float32(content, count)
     G = Float32(content, count)
     B = Float32(content, count)
     return zip(R, G, B)
 
-def Vector2(content, count): # 0x0d
+def Vector2(content, count):  # 0x0d
     X = Float32(content, count)
     Y = Float32(content, count)
     return zip(X, Y)
 
-def Vector3(content, count): # 0x0e
+def Vector3(content, count):  # 0x0e
     X = Float32(content, count)
     Y = Float32(content, count)
     Z = Float32(content, count)
@@ -127,7 +142,7 @@ def getRotators():
     # также, properties explorer в Roblox Studio преобразует поворот именно по fromEulerAnglesYXZ, а не fromEulerAngles!
 CFrameRotators = getRotators()
 
-def CFrame(content, count): # 0x10
+def CFrame(content, count):  # 0x10
     rotators = []
     for i in range(count):
         ID = content.read(1)[0]
@@ -144,43 +159,78 @@ def CFrame(content, count): # 0x10
             rotators.append(unpack("<9f", content.read(36)))
     return (vec + rot for rot, vec in zip(rotators, Vector3(content, count)))
 
-def Enum(content, count): # 0x12
+def Enum(content, count):  # 0x12
     data = b"".join(map(bytes, zip(*(content.read(count) for i in range(4)))))
     return unpack(">%sI" % count, data)
 
-def Referent(content, count): # 0x13
+def Referent(content, count):  # 0x13
     data = b"".join(map(bytes, zip(*(content.read(count) for i in range(4)))))
     referents: list[int] = [(x >> 1) ^ -(x & 1) for x in unpack(">%sI" % count, data)]
     for i in range(1, count):
         referents[i] += referents[i - 1]
     return referents
 
-def Rect(content, count): # 0x18 не до конца протестировано
+def NumberSequence(content, count):  # 0x15 - кейпоинты без интерливинга
+    result = []
+    read = content.read
+    for _ in range(count):
+        n = unpack("<I", read(4))[0]
+        raw = unpack("<%sf" % (n * 3), read(12 * n))
+        result.append(tuple(zip(raw[0::3], raw[1::3], raw[2::3])))
+    return result
+
+def ColorSequence(content, count):  # 0x16 - кейпоинты без интерливинга
+    result = []
+    for _ in range(count):
+        n = unpack("<I", content.read(4))[0]
+        raw = unpack("<%sf" % (n * 5), content.read(20 * n))
+        # (time, r, g, b); пятый f32 (Envelope) - неиспользуемый, выбрасываем
+        result.append(tuple(zip(raw[0::5], raw[1::5], raw[2::5], raw[3::5])))
+    return result
+
+def NumberRange(content, count):  # 0x17 - Min, Max на инстанс
+    return [unpack("<2f", content.read(8)) for _ in range(count)]
+
+def Rect(content, count):  # 0x18 не до конца протестировано
     MinX = Float32(content, count)
     MinY = Float32(content, count)
     MaxX = Float32(content, count)
     MaxY = Float32(content, count)
     return zip(zip(MinX, MaxX), zip(MinY, MaxY))
 
-def PhysicalProperties(content, count): # 0x19
-    #content = BytesIO(bytes.fromhex("00 01 33 33 33 3f 9a 99 99 3e 00 00 00 3f 00 00 80 3f 00 00 80 3f".replace(" ", "")) + b"\0" * (count - 2))
-    return tuple(unpack("<5f", content.read(20)) if content.read(1)[0] else None for i in range(count))
+def PhysicalProperties(content, count):  # 0x19
+    values = []
+    read = content.read
+    for _ in range(count):
+        raw = read(1)
+        if len(raw) != 1:
+            raise EOFError("PhysicalProperties: поток исчерпан на флаге")
+        flag = raw[0]
+        if flag & 1:
+            n = 6 if (flag & 2) else 5
+            data = read(4 * n)
+            if len(data) != 4 * n:
+                raise EOFError(f"PhysicalProperties: ждали {4*n} байт, получили {len(data)}")
+            values.append(unpack(f"<{n}f", data))
+        else:
+            values.append(None)
+    return tuple(values)
 
-def Color3uint8(content, count): # 0x1a
+def Color3uint8(content, count):  # 0x1a
     R = content.read(count)
     G = content.read(count)
     B = content.read(count)
     return zip(R, G, B)
 
-def Int64(content, count): # 0x1b
+def Int64(content, count):  # 0x1b
     data = b"".join(map(bytes, zip(*(content.read(count) for i in range(8)))))
     return ((x >> 1) ^ -(x & 1) for x in unpack(">%sQ" % count, data))
 
-def SharedString(content, count): # 0x1c
+def SharedString(content, count):  # 0x1c
     data = b"".join(map(bytes, zip(*(content.read(count) for i in range(4)))))
     return (SStrings[i] for i in unpack(">%sI" % count, data))
 
-def OptionalCoordinateFrame(content, count): # 0x1e
+def OptionalCoordinateFrame(content, count):  # 0x1e
     # content = BytesIO(bytes.fromhex("10 0a 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 7f 00 00 00 00 00 00 00 02 01 00".replace(" ", "")))
     # count = 2
     if content.read(1)[0] != 0x10:
@@ -191,7 +241,7 @@ def OptionalCoordinateFrame(content, count): # 0x1e
     have_a_value = Bool(content, count)
     return zip(have_a_value, cframes)
 
-def Font(content, count): # 0x20
+def Font(content, count):  # 0x20
     fonts = []
     for i in range(count):
         family = String(content, bin=False)
@@ -200,17 +250,50 @@ def Font(content, count): # 0x20
         fonts.append((family, weight, style, cachedFaceId))
     return fonts
 
-def Capabilities(content, count): # 0x21
-    print(content.read().hex())
-    return "?" * count
-    # exit()
+def Capabilities(content, count):  # 0x21 - SecurityCapabilities, u64-битфилд
+    vals = Int64(content, count)
+    # бит 63 (Restricted) после декодирования даёт отрицательное i64 - вернём u64
+    return tuple(v & 0xFFFFFFFFFFFFFFFF for v in vals)
+
+def Content(content, count):  # 0x22 - новый Content
+    raw_types = Enum(content, count)
+    source_types = tuple((x >> 1) ^ -(x & 1) for x in raw_types)  # zig-zag?!
+
+    uris       = StringArray(content, unpack("<I", content.read(4))[0])
+    object_refs   = Referent(content, unpack("<I", content.read(4))[0])
+    external_refs = Referent(content, unpack("<I", content.read(4))[0])
+
+    counter = Counter(source_types)
+    # print(count, counter, len(uris), len(object_refs), len(external_refs))
+    assert counter[0] + len(uris) + len(object_refs) == count
+    assert counter[1] == len(uris)
+    assert counter[2] == len(object_refs)
+
+    if len(uris) == count:
+        return uris
+    if len(external_refs) == count:
+        return external_refs
+
+    values, ui, oi = [], 0, 0
+    append = values.append
+    for st in source_types:
+        if st == 0:    # None
+            append(None)
+        elif st == 1:  # Uri
+            append(uris[ui]); ui += 1
+        elif st == 2:  # Object
+            append(object_refs[oi]); oi += 1
+        else:
+            exit("Неизвестный Enum.ContentSourceType:", st)
+
+    return values
 
 #dbgType = 0x13
 dbgType = None
 
 PROP_types = {
     # 0x00: не существует
-    0x01: lambda content, count: (String(content) for i in range(count)),
+    0x01: StringArray,
     0x02: Bool,
     0x03: Int32,
     0x04: Float32,
@@ -220,7 +303,7 @@ PROP_types = {
     # 0x08: Ray,
     # 0x09: Faces,
     # 0x0a: Axes,
-    # 0x0b: BrickColor,
+    0x0b: BrickColor,
     0x0c: Color3,
     0x0d: Vector2,
     0x0e: Vector3,
@@ -229,10 +312,10 @@ PROP_types = {
     # 0x11: не существует
     0x12: Enum,
     0x13: Referent,
-    # 0x14: Vector3int16
-    # 0x15: NumberSequence
-    # 0x16: ColorSequence,
-    # 0x17: NumberRange,
+    # 0x14: Vector3int16,
+    0x15: NumberSequence,
+    0x16: ColorSequence,
+    0x17: NumberRange,
     0x18: Rect,
     0x19: PhysicalProperties,
     0x1a: Color3uint8,
@@ -242,8 +325,9 @@ PROP_types = {
     0x1e: OptionalCoordinateFrame,
     # 0x1f: UniqueId,
     0x20: Font,
-    # 0x21: Capabilities, неизвестное содержание. Везде нулевые байты :/
-    # всё, что после 0x21: не существует
+    0x21: Capabilities,
+    0x22: Content,
+    # всё, что после 0x22: не существует
 }
 
 
@@ -309,13 +393,15 @@ def META(content):
         exit("Не до конца считанный META-чанк: %s" % what)
     return meta
 
-def SSTR(content): # Shared STRings
+def SSTR(content):  # Shared STRings
     version, count = unpack("<II", content.read(8))
     SStrings = []
-    if version != 0: exit("Странная версия SSTR-чанка: %s" % version)
+    if version != 0:
+        exit("Странная версия SSTR-чанка: %s" % version)
     for i in range(count):
-        hash, str = content.read(16), String(content, bin=False)[:256] # заглушка по длине строки
-        print("%s %r" % (hash.hex(), str))
+        hash, str = content.read(16), String(content)
+        assert hash == b"\0" * 16
+        # print("%s %r" % (hash.hex(), str[:256]))  # заглушка по длине строки
         SStrings.append(str)
     what = content.read()
     if what:
@@ -339,7 +425,8 @@ def INST(content, instances: dict[int, Instance]):
     if what:
         exit("Не до конца считанный INST-чанк: %s" % what)
 
-    print("INST:", classID, className, "service" if objectFormat else "regular", referents, markers)
+    # print("INST:", classID, className, "service" if objectFormat else "regular", referents, markers)
+    print("INST:", classID, className, "service" if objectFormat else "regular", markers)
 
     inst = className, objectFormat, referents, markers
     try:
@@ -356,27 +443,33 @@ def INST(content, instances: dict[int, Instance]):
             instances[referent] = instance
 
 typesAll = set()
+prevClass = None
 def PROP(content, instances: dict[int, Instance]):
+    global prevClass
+
     classID = unpack("<I", content.read(4))[0]
     propertyName = String(content, bin=False)
     typeID = content.read(1)[0]
     typesAll.add(typeID)
 
     try: inst = classes[classID]
-    except KeyError: exit("Несуществующий classID в PROP-чанке: %s" % classID)
+    except KeyError: exit("Несуществующий classID в PROP-чанке:", classID)
     className, objectFormat, referents, markers = inst
     count = len(referents)
 
     try:
         Type = PROP_types[typeID]
         if dbgType is None or typeID == dbgType:
-            # print()
-            print(propertyName, hex(typeID), "| class:", classID, className, count, referents, "---> ", end = "")
-    except KeyError: Type = None
+            if prevClass != classID:
+                print()
+            # print(propertyName, hex(typeID), "| class:", classID, className, count, referents, "---> ", end = "")
+            print(propertyName, hex(typeID), "| class:", classID, className, count, "---> ", end = "")
+            prevClass = classID
+    except KeyError:
+        Type = None
 
     if Type is None:
-        print("Неизвестный typeID: %s" % typeID)
-        values = ()
+        exit("Неизвестный typeID:", hex(typeID))
     else: values = Type(content, count)
 
     values2 = []  # только для печати
@@ -398,8 +491,9 @@ def PROP(content, instances: dict[int, Instance]):
         if Type is not None:
             what = content.read()
             if what: exit("Не до конца считанный PROP-чанк: %s" % what)
-            print(tuple(values2))
-            # print()
+            s1 = str(tuple(values2))
+            s2 = str(Counter(values2))
+            print((s1 if len(s1) < len(s2) else s2)[:0x10000])
     elif typeID == dbgType:
         what = content.read()
         print(count, len(what), what.hex(), tuple(values2))
@@ -463,7 +557,6 @@ def Chunk(file, instances: dict[int, Instance]):
         print(meta)
     elif name == b"SSTR":
         SStrings = SSTR(content)
-        print(SStrings)
     elif name == b"INST":
         INST(content, instances)
     elif name == b"PROP":
