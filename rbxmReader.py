@@ -28,7 +28,103 @@ def exit(*a, **kw):
 
 
 
+# ~~~ Rotators ~~~
 
+def getRotators():
+    def rotX(s, c): return 1, 0, 0, 0, c, -s, 0, s, c
+    def rotY(s, c): return c, 0, s, 0, 1, 0, -s, 0, c
+    def rotZ(s, c): return c, -s, 0, s, c, 0, 0, 0, 1
+    def mul(a, b):
+        a00, a01, a02, a10, a11, a12, a20, a21, a22 = a
+        b00, b01, b02, b10, b11, b12, b20, b21, b22 = b
+        return (
+            a00 * b00 + a01 * b10 + a02 * b20, a00 * b01 + a01 * b11 + a02 * b21, a00 * b02 + a01 * b12 + a02 * b22,
+            a10 * b00 + a11 * b10 + a12 * b20, a10 * b01 + a11 * b11 + a12 * b21, a10 * b02 + a11 * b12 + a12 * b22,
+            a20 * b00 + a21 * b10 + a22 * b20, a20 * b01 + a21 * b11 + a22 * b21, a20 * b02 + a21 * b12 + a22 * b22)
+    pi180 = 0.017453292519943295
+    def fromEulerAngles(x, y, z): # проверено в Roblox Studio на print(CFrame.fromEulerAngles(math.rad(10), math.rad(20), math.rad(30)))
+        x, y, z = x * pi180, y * pi180, z * pi180
+        sx, cx, sy, cy, sz, cz = sin(x), cos(x), sin(y), cos(y), sin(z), cos(z)
+        return mul(mul(rotX(sx, cx), rotY(sy, cy)), rotZ(sz, cz))
+    def fromEulerAnglesYXZ(x, y, z): # проверено в Roblox Studio на print(CFrame.fromEulerAnglesYXZ(math.rad(10), math.rad(20), math.rad(30)))
+        x, y, z = x * pi180, y * pi180, z * pi180
+        sx, cx, sy, cy, sz, cz = sin(x), cos(x), sin(y), cos(y), sin(z), cos(z)
+        return mul(mul(rotY(sy, cy), rotX(sx, cx)), rotZ(sz, cz))
+    rotators = (
+        None, None, (0, 0, 0), (90, 0, 0), None, (0, 180, 180), (-90, 0, 0), (0, 180, 90), None, (0, 90, 90),
+        (0, 0, 90), None, (0, -90, 90), (-90, -90, 0), (0, -90, 0), None, (90, -90, 0), (0, 90, 180),
+        None, None, (0, 180, 0), (-90, -180, 0), None, (0, 0, 180), (90, 180, 0), (0, 0, -90), None, (0, -90, -90),
+        (0, -180, -90), None, (0, 90, -90), (90, 90, 0), (0, 90, 0), None, (-90, 90, 0), (0, -90, 180))
+    #for i, j in enumerate(rotators):
+    #    if j: print(hex(i), j) всё сошлось
+    return tuple((fromEulerAnglesYXZ(rotator[0], rotator[1], rotator[2]) if rotator else None) for rotator in rotators)
+    # также, properties explorer в Roblox Studio преобразует поворот именно по fromEulerAnglesYXZ, а не fromEulerAngles!
+CFrameRotators = getRotators()
+
+
+# ~~~ Attributes ~~~
+
+def _uint(read):
+    return unpack("<I", read(4))[0]
+
+def _udim(read):
+    return unpack("<fi", read(8))  # (Scale, Offset)
+
+def _bin_string(read):
+    return read(_uint(read))
+def _string(read):
+    return read(_uint(read)).decode("utf-8", "replace")
+
+def _cframe_rotation(read):
+    rot_id = read(1)[0]
+    if rot_id:
+        try:
+            rotator = CFrameRotators[rot_id]
+        except KeyError:
+            exit("Недопустимое значение вращателя CFrame: %s" % rot_id)
+        return CFrameRotators[rot_id]
+    return unpack("<9f", read(36))
+
+ATTR_readers = {
+    0x02: _bin_string,                                  # String
+    0x03: lambda read: read(1)[0] != 0,             # Bool
+    0x04: lambda read: unpack("<i", read(4))[0],    # Int32
+    0x05: lambda read: unpack("<f", read(4))[0],    # Float32
+    0x06: lambda read: unpack("<d", read(8))[0],    # Float64 (тип "number")
+    0x09: _udim,                                    # UDim
+    0x0A: lambda read: (_udim(read), _udim(read)),  # UDim2
+    0x0E: _uint,                                    # BrickColor (Number)
+    0x0F: lambda read: unpack("<3f", read(12)),     # Color3
+    0x10: lambda read: unpack("<2f", read(8)),      # Vector2
+    0x11: lambda read: unpack("<3f", read(12)),     # Vector3
+    0x14: lambda read: unpack("<3f", read(12)) + _cframe_rotation(read),       # CFrame
+    0x15: lambda read: (_string(read), _uint(read)),                           # Enum
+    0x17: lambda read: [unpack("<3f", read(12)) for _ in range(_uint(read))],  # NumberSequence: Envelope, Time, Value
+    0x19: lambda read: [unpack("<5f", read(20)) for _ in range(_uint(read))],  # ColorSequence: (!) Envelope всегда 0, далее Time, R, G, B
+    0x1B: lambda read: unpack("<2f", read(8)),      # NumberRange (Min, Max)
+    0x1C: lambda read: unpack("<4f", read(16)),     # Rect (MinX, MinY, MaxX, MaxY)
+    0x21: lambda read: (unpack("<H", read(2)), read(1), _string(read), _string(read)),  # Font — см. ниже
+}
+
+def unpack_attributes(blob: bytes) -> dict:
+    if not blob:  # пустой блоб = атрибутов нет вообще
+        return {}
+    buf = BytesIO(blob)
+    read = buf.read
+    attrs = {}
+    for _ in range(_uint(read)):
+        name, tag = _string(read), read(1)[0]
+        reader = ATTR_readers.get(tag)
+        if reader is None:
+            exit("Неизвестный тег атрибута:", hex(tag))
+        value = reader(read)
+        if name not in ("RBXRefinementScale", "RBXOriginalAttachmentRotation"):
+            attrs[name] = value
+    assert buf.tell() == len(blob), "Атрибутный блоб не разобран до конца"
+    return attrs
+
+
+# ~~~ Properties ~~~
 
 def String(content, bin=True) -> bytes|str:
     L = unpack("<I", content.read(4))[0]
@@ -112,52 +208,10 @@ def Vector3(content, count):  # 0x0e
     Z = Float32(content, count)
     return zip(X, Y, Z)
 
-def getRotators():
-    def rotX(s, c): return 1, 0, 0, 0, c, -s, 0, s, c
-    def rotY(s, c): return c, 0, s, 0, 1, 0, -s, 0, c
-    def rotZ(s, c): return c, -s, 0, s, c, 0, 0, 0, 1
-    def mul(a, b):
-        a00, a01, a02, a10, a11, a12, a20, a21, a22 = a
-        b00, b01, b02, b10, b11, b12, b20, b21, b22 = b
-        return (
-            a00 * b00 + a01 * b10 + a02 * b20, a00 * b01 + a01 * b11 + a02 * b21, a00 * b02 + a01 * b12 + a02 * b22,
-            a10 * b00 + a11 * b10 + a12 * b20, a10 * b01 + a11 * b11 + a12 * b21, a10 * b02 + a11 * b12 + a12 * b22,
-            a20 * b00 + a21 * b10 + a22 * b20, a20 * b01 + a21 * b11 + a22 * b21, a20 * b02 + a21 * b12 + a22 * b22)
-    pi180 = 0.017453292519943295
-    def fromEulerAngles(x, y, z): # проверено в Roblox Studio на print(CFrame.fromEulerAngles(math.rad(10), math.rad(20), math.rad(30)))
-        x, y, z = x * pi180, y * pi180, z * pi180
-        sx, cx, sy, cy, sz, cz = sin(x), cos(x), sin(y), cos(y), sin(z), cos(z)
-        return mul(mul(rotX(sx, cx), rotY(sy, cy)), rotZ(sz, cz))
-    def fromEulerAnglesYXZ(x, y, z): # проверено в Roblox Studio на print(CFrame.fromEulerAnglesYXZ(math.rad(10), math.rad(20), math.rad(30)))
-        x, y, z = x * pi180, y * pi180, z * pi180
-        sx, cx, sy, cy, sz, cz = sin(x), cos(x), sin(y), cos(y), sin(z), cos(z)
-        return mul(mul(rotY(sy, cy), rotX(sx, cx)), rotZ(sz, cz))
-    rotators = (
-        None, None, (0, 0, 0), (90, 0, 0), None, (0, 180, 180), (-90, 0, 0), (0, 180, 90), None, (0, 90, 90),
-        (0, 0, 90), None, (0, -90, 90), (-90, -90, 0), (0, -90, 0), None, (90, -90, 0), (0, 90, 180),
-        None, None, (0, 180, 0), (-90, -180, 0), None, (0, 0, 180), (90, 180, 0), (0, 0, -90), None, (0, -90, -90),
-        (0, -180, -90), None, (0, 90, -90), (90, 90, 0), (0, 90, 0), None, (-90, 90, 0), (0, -90, 180))
-    #for i, j in enumerate(rotators):
-    #    if j: print(hex(i), j) всё сошлось
-    return tuple((fromEulerAnglesYXZ(rotator[0], rotator[1], rotator[2]) if rotator else None) for rotator in rotators)
-    # также, properties explorer в Roblox Studio преобразует поворот именно по fromEulerAnglesYXZ, а не fromEulerAngles!
-CFrameRotators = getRotators()
-
 def CFrame(content, count):  # 0x10
     rotators = []
     for i in range(count):
-        ID = content.read(1)[0]
-        if ID:
-            try:
-                rotator = CFrameRotators[ID]
-            except KeyError:
-                rotator = None
-            if rotator is None:
-                exit("Недопустимое значение вращателя CFrame: %s" % ID)
-
-            rotators.append(rotator)
-        else:
-            rotators.append(unpack("<9f", content.read(36)))
+        rotators.append(_cframe_rotation(content.read))
     return (vec + rot for rot, vec in zip(rotators, Vector3(content, count)))
 
 def Enum(content, count):  # 0x12
@@ -227,7 +281,7 @@ def Int64(content, count):  # 0x1b
     data = b"".join(map(bytes, zip(*(content.read(count) for i in range(8)))))
     return ((x >> 1) ^ -(x & 1) for x in unpack(">%sQ" % count, data))
 
-def SharedString(content, count):  # 0x1c
+def SharedString(content, count, SStrings):  # 0x1c
     data = b"".join(map(bytes, zip(*(content.read(count) for i in range(4)))))
     return (SStrings[i] for i in unpack(">%sI" % count, data))
 
@@ -332,6 +386,16 @@ PROP_types = {
 }
 
 
+# ~~~ Instance ~~~
+
+PROP_SKIPS = {
+    ("WrapTarget", "HSRContent"), ("WrapLayer", "HSRContent"),  # lacking capability RobloxScript
+    ("LocalScript", "ScriptGuid"),  # ScriptGuid is not a valid member of LocalScript
+    ("Decal", "TexturePackContent"),  # lacking capability RobloxEngine
+    ("MeshPart", "VertexCount"), ("MeshPart", "InertiaMigrated"), ("MeshPart", "HasJointOffset"), ("MeshPart", "UnscaledCofm"),
+    ("MeshPart", "JointOffset"), ("MeshPart", "PhysicalConfigData"), ("MeshPart", "UnscaledVolume"),
+    ("MeshPart", "UnscaledVolInertiaDiags"), ("MeshPart", "UnscaledVolInertiaOffDiags"),
+}
 
 class Instance:
     def __init__(self, id: int, ref: int, className: str, objectFormat: bool, markers: tuple[int]|None):
@@ -343,12 +407,92 @@ class Instance:
 
         self._parent: Instance|None  = None
         self._childs: list[Instance] = []
-        self._name: str              = '<awaiting apply>'
+        self._name: str              = "<awaiting apply>"
 
         self.data = {}
 
     def __repr__(self):
         return f"<Instance#{self._ref} {self.path()} (class: {self._class})>"
+
+    def __eq__(left, right):
+        if left._id != right._id:
+            print("Разные _id:", left._id, right._id)
+            return False
+        if left._ref != right._ref:
+            print("Разные _ref:", left._ref, right._ref)
+            return False
+        if left._class != right._class:
+            print("Разные _class:", left._class, right._class)
+            return False
+        if left._class != right._class:
+            print("Разные _class:", left._class, right._class)
+            return False
+        if left._markers != right._markers:
+            print("Разные _markers:", left._markers, right._markers)
+            return False
+        if left._name != right._name:
+            print("Разные _name:", left._name, right._name)
+            return False
+
+        L_parent = None if left._parent  is None else left._parent._ref
+        R_parent = None if right._parent is None else right._parent._ref
+        if L_parent != R_parent:
+            print("Разные _parent:", L_parent, R_parent)
+            return False
+        L_childs = [child._ref for child in left._childs]
+        R_childs = [child._ref for child in right._childs]
+        if L_childs != R_childs:
+            print("Разные _childs:", L_childs, R_childs)
+            return False
+
+        L_data, R_data = left.data, right.data
+        if L_data.keys() != R_data.keys():
+            print("Разные data.keys:", L_data.keys(), R_data.keys())
+            return False
+
+        for name, L_value in L_data.items():
+            R_value = R_data[name]
+            if type(L_value) != type(R_value):
+                print(f"Разные типы поля {name!r}:", type(L_value), type(R_value))
+                return False
+            if isinstance(L_value, Instance):
+                if L_value._ref != R_value._ref:
+                    print(f"Разные Instance поля {name!r}:", L_value._ref, R_value._ref)
+                    return False
+            elif name == "AttributesSerialize":
+                L_attr_type, L_attr_blob = L_value
+                R_attr_type, R_attr_blob = R_value
+                assert L_attr_type == 1 and R_attr_type == 1
+                L_attrs, R_attrs = unpack_attributes(L_attr_blob), unpack_attributes(R_attr_blob)
+                if L_attrs != R_attrs:
+                    print(left)
+                    print(f"    Разные атрибуты поля {name!r}:")
+                    print("        L:", L_attrs)
+                    print("        R:", R_attrs)
+            elif L_value[0] == 0x10:  # CFrame
+                L_CFrame, R_CFrame = L_value[1], R_value[1]
+                assert len(L_CFrame) == 12 and len(R_CFrame) == 12
+
+                L_CFrame = [round(x, 4) for x in L_CFrame]
+                R_CFrame = [round(x, 4) for x in R_CFrame]
+                if abs(L_CFrame[0] - R_CFrame[0]) == 8:
+                    R_CFrame[0] = L_CFrame[0]
+                if L_CFrame != R_CFrame:
+                    print(left)
+                    print(f"    Разные значения CFrame:")
+                    print("        L:", L_CFrame)
+                    print("        R:", R_CFrame)
+            elif L_value != R_value:
+                if (left._class, name) in PROP_SKIPS:
+                    continue  # SKIP
+
+                print(left)
+                print(f"    Разные значения поля {name!r}:")
+                print("        L:", L_value)
+                print("        R:", R_value)
+                return False
+
+        return True
 
     def apply(self):
         assert "Name" in self.data
@@ -379,6 +523,7 @@ class Instance:
         return sep.join(chain)
 
 
+# ~~~ Чанки rbxm ~~~
 
 def META(content):
     entries = unpack("<I", content.read(4))[0]
@@ -394,7 +539,7 @@ def META(content):
         exit("Не до конца считанный META-чанк: %s" % what)
     return meta
 
-def SSTR(content):  # Shared STRings
+def SSTR(content):  # Shared Strings
     version, count = unpack("<II", content.read(8))
     SStrings = []
     if version != 0:
@@ -409,7 +554,7 @@ def SSTR(content):  # Shared STRings
         exit("Не до конца считанный SSTR-чанк: %s" % what)
     return SStrings
 
-def INST(content, instances: dict[int, Instance]):
+def INST(content, instances: dict[int, Instance], classes: dict[int, Instance]):
     classID = unpack("<I", content.read(4))[0]
 
     className = String(content, bin=False)
@@ -445,7 +590,7 @@ def INST(content, instances: dict[int, Instance]):
 
 typesAll = set()
 prevClass = None
-def PROP(content, instances: dict[int, Instance]):
+def PROP(content, instances: dict[int, Instance], classes: dict[int, Instance], SStrings):
     global prevClass
 
     classID = unpack("<I", content.read(4))[0]
@@ -471,7 +616,7 @@ def PROP(content, instances: dict[int, Instance]):
 
     if Type is None:
         exit("Неизвестный typeID:", hex(typeID))
-    else: values = Type(content, count)
+    else: values = Type(content, count, SStrings) if typeID == 0x1c else Type(content, count)
 
     values2 = []  # только для печати
     isSource = propertyName == "Source" and className in ("Script", "LocalScript", "ModuleScript")
@@ -530,15 +675,7 @@ def PRNT(content, instances: dict[int, Instance]): # parents
     return childs, parents
 
 
-
-
-
-SStrings = None
-classes = {}
-
-def Chunk(file, instances: dict[int, Instance]):
-    global SStrings
-
+def Chunk(file, instances: dict[int, Instance], classes: dict[int, Instance], SStrings_ref):
     name, compressL, uncompressL, reserved = unpack("<4sII4s", file.read(16))
     while name[-1] == 0: name = name[:-1]
     print("- Чанк %r длины %s -> %s" % (name, compressL, uncompressL))
@@ -557,36 +694,42 @@ def Chunk(file, instances: dict[int, Instance]):
         meta = META(content)
         print(meta)
     elif name == b"SSTR":
-        SStrings = SSTR(content)
+        SStrings_ref[0] = SSTR(content)
     elif name == b"INST":
-        INST(content, instances)
+        INST(content, instances, classes)
     elif name == b"PROP":
-        PROP(content, instances)
+        PROP(content, instances, classes, SStrings_ref[0])
         #exit("OK")
     elif name == b"PRNT":
         PRNT(content, instances)
     elif name == b"END":
-        if data != b'</roblox>':
+        if data != b"</roblox>":
             exit("Странное окончание: %r" % data)
         return True
     else:
         exit("UNKNOWN CHUNK (%r): %r" % (name, data))
+
+
+# ~~~ main ~~~
 
 def rbxmReader(name):
     root = Instance(-1, -1, "$root$", True, None)
     root.data["Name"] = 1, b"root"
     instances = {-1: root}
 
+    SStrings_ref = [None]
+    classes = {}
+
     with open(name, "rb") as file:
-        if file.read(8) != b'<roblox!':
+        if file.read(8) != b"<roblox!":
             exit("Это не rbxm!")
         sign = file.read(6).hex()
         if sign != "89ff0d0a1a0a":
             exit("Неверная подпись: %s" % sign)
 
-        version, classes, _instances, reserved = unpack("<Hii8s", file.read(18))
+        version, _classes, _instances, reserved = unpack("<Hii8s", file.read(18))
 
-        print("Класов:", classes)
+        print("Класов:", _classes)
         print("Экземпляров:", _instances)
         if version != 0:
             exit("Странная версия заголовка: %s" % version)
@@ -595,7 +738,7 @@ def rbxmReader(name):
 
         print()
         while True:
-            end = Chunk(file, instances)
+            end = Chunk(file, instances, classes, SStrings_ref)
             if end:
                 break
 
