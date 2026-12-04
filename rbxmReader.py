@@ -2,6 +2,7 @@ from struct import unpack
 from io import BytesIO
 from math import sin, cos
 from collections import deque, Counter
+from hashlib import sha1
 
 import lz4.block    # pip install lz4
 import numpy as np  # pip install numpy
@@ -476,7 +477,7 @@ def PROP(content, instances: dict[int, Instance]):
     isSource = propertyName == "Source" and className in ("Script", "LocalScript", "ModuleScript")
 
     for id, value in zip(referents, values):
-        values2.append("<source>" if isSource else value)
+        values2.append(f"<source: {sha1(value).hexdigest()}>" if isSource else value)
 
         try: node = instances[id]
         except KeyError: exit("Нет экземпляра с таким id: %s" % id)

@@ -1061,7 +1061,7 @@ ScriptGuid 0x1 | class: 23 LocalScript 596 ---> (b'{6C543B37-6091-4DA0-800B-1C8D
 - Чанк b'PROP' длины 49 -> 2412
 SerializedOverrides 0x1 | class: 23 LocalScript 596 ---> Counter({b'': 596})
 - Чанк b'PROP' длины 337860 -> 16493190
-Source 0x1 | class: 23 LocalScript 596 ---> Counter({'<source>': 596})
+Source 0x1 | class: 23 LocalScript 596 ---> Counter({'<source: fcb55de6f2b5742746931d389c09f50fbbd00375>': 499, '<source: 069356f27cf9debffae82d596c8d76fcffb1bf11>': 83, '<source: e7f1ce14ba1aa44429c32cafaf61b178ea5d079d>': 12, '<source: 83789a709fe021ee7fdb97408c95041a64aa9d57>': 2})
 - Чанк b'PROP' длины 57 -> 4790
 SourceAssetId 0x1b | class: 23 LocalScript 596 ---> Counter({-1: 596})
 - Чанк b'PROP' длины 33 -> 2397
@@ -1667,7 +1667,7 @@ ScriptGuid 0x1 | class: 35 Script 3 ---> (b'{18B51973-E962-456F-8F1A-3CD4AAFD0FF
 - Чанк b'PROP' длины 42 -> 40
 SerializedOverrides 0x1 | class: 35 Script 3 ---> (b'', b'', b'')
 - Чанк b'PROP' длины 2894 -> 13162
-Source 0x1 | class: 35 Script 3 ---> Counter({'<source>': 3})
+Source 0x1 | class: 35 Script 3 ---> Counter({'<source: 950e3730cbe629df853ce112b7643bde984e5230>': 2, '<source: 90501b85018f92c1d6c1cf150c67e311f433ee0a>': 1})
 - Чанк b'PROP' длины 33 -> 46
 SourceAssetId 0x1b | class: 35 Script 3 ---> (-1, -1, -1)
 - Чанк b'PROP' длины 27 -> 25
