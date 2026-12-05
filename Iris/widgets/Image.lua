@@ -1,5 +1,8 @@
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
 local Types = require(script.Parent.Parent.Types)
-local NetAPI = require(game:GetService("ReplicatedStorage").Utils.NetAPI)
+local Utils = require(ReplicatedStorage.Utils)
+
 
 return function(Iris: Types.Internal, widgets: Types.WidgetUtility)
     local abstractImage = {
@@ -288,7 +291,7 @@ return function(Iris: Types.Internal, widgets: Types.WidgetUtility)
             print("RESULT:", info.Name, info, msg, assetType)
 
             if info.Owned then
-                table.insert(badges, { text = "owned" })
+                table.insert(badges, { image = "rbxassetid://100973128124676" })
             end
 
             if not info.IsOffSale and info.Price then
@@ -304,9 +307,9 @@ return function(Iris: Types.Internal, widgets: Types.WidgetUtility)
                 table.insert(badges, { image = "rbxassetid://71273611803297", rect = Rect.new(256, 352, 256+16, 352+16) })  -- Цепь
             end
 
-            if info.IsOffSale then
+            if info.IsOffSale and not NonPurchasableAssets[assetType] then
                 ok = false
-                msg = (if info.Owned then "|" else "") .. "not for sale"
+                msg = "not for sale"
             end
         end
         if not ok then
@@ -441,7 +444,7 @@ return function(Iris: Types.Internal, widgets: Types.WidgetUtility)
                 Image.Image = string.format("rbxthumb://type=Asset&id=%d&w=%d&h=%d", imgArg, thumbSize, thumbSize)
 
                 if thisWidget.arguments.LoadAssetInfo ~= false then
-                    NetAPI.getAssetInfo(imgArg, function(ok: boolean, info: { [string]: any }, msg: string?)
+                    Utils.NetAPI.getAssetInfo(imgArg, function(ok: boolean, info: { [string]: any }, msg: string?)
                         assetInfoHandler(thisWidget, ok, info, msg)
                     end)
                 end
@@ -453,7 +456,7 @@ return function(Iris: Types.Internal, widgets: Types.WidgetUtility)
                 Image.Image = string.format("rbxthumb://type=BundleThumbnail&id=%d&w=%d&h=%d", bundleId, thumbSize, thumbSize)
 
                 if thisWidget.arguments.LoadAssetInfo ~= false then
-                    NetAPI.getBundleInfo(bundleId, function(ok: boolean, info: { [string]: any }, msg: string?)
+                    Utils.NetAPI.getBundleInfo(bundleId, function(ok: boolean, info: { [string]: any }, msg: string?)
                         assetInfoHandler(thisWidget, ok, info, msg)
                     end)
                 end
