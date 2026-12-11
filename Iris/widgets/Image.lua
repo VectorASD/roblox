@@ -1,4 +1,5 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService        = game:GetService("RunService")
 
 local Types = require(script.Parent.Parent.Types)
 local Utils = require(ReplicatedStorage.Utils)
@@ -73,8 +74,7 @@ return function(Iris: Types.Internal, widgets: Types.WidgetUtility)
                 Image.ResampleMode = thisWidget.arguments.ResampleMode
             end
         end,
-    } :: Types.WidgetClass)
-    )
+    } :: Types.WidgetClass))
 
     --stylua: ignore
     Iris.WidgetConstructor("ImageButton", widgets.extend(abstractImage, {
@@ -159,15 +159,14 @@ return function(Iris: Types.Internal, widgets: Types.WidgetUtility)
                 Image.ResampleMode = thisWidget.arguments.ResampleMode
             end
         end,
-    } :: Types.WidgetClass)
-    )
+    } :: Types.WidgetClass))
 
     local function getImageSize(Button: ImageButton)
         local sizeArg: UDim2 = Button.Size
         if sizeArg and sizeArg.X.Scale == 0 and sizeArg.Y.Scale == 0 then
             return math.max(sizeArg.X.Offset, sizeArg.Y.Offset)
         else
-            -- Scale-based size — use actual rendered size (may be 0 on first frame)
+            -- Scale-based size - use actual rendered size (may be 0 on first frame)
             local abs = Button.AbsoluteSize
             return math.max(abs.X, abs.Y) > 150
         end
@@ -178,13 +177,6 @@ return function(Iris: Types.Internal, widgets: Types.WidgetUtility)
     end
 
     local function applyStrikethrough(label: TextLabel, color: Color3)
-        --[[ Пробуем нативное свойство (в новых версиях клиента)
-        if pcall(function()
-            label.TextStrikethrough = true
-        end) then
-            return
-        end
-        -- Фолбэк: линия через центр текста]]
         local strike = Instance.new("Frame")
         strike.Name = "StrikeLine"
         strike.AnchorPoint = Vector2.new(0, 0.5)
@@ -244,7 +236,7 @@ return function(Iris: Types.Internal, widgets: Types.WidgetUtility)
                 label.TextColor3 = badge.color or Color3.new(1, 1, 1)
                 label.TextTransparency = badge.transparency or 0
                 label.TextSize = badgeRowHeight
-                -- Ширина по содержимому, высота — по строке бейджей
+                -- Ширина по содержимому, высота - по строке бейджей
                 label.AutomaticSize = Enum.AutomaticSize.X
                 label.Size = UDim2.new(0, 0, 1, 0)
                 label.LayoutOrder = i
@@ -260,7 +252,7 @@ return function(Iris: Types.Internal, widgets: Types.WidgetUtility)
             local first = badges[1]
             local last  = badges[#badges]
             PillPadding.PaddingLeft  = UDim.new(0, if first["text"] then 3 else 0)
-            PillPadding.PaddingRight = UDim.new(0, if last["text"]  then 3 else 0)
+            PillPadding.PaddingRight = UDim.new(0, if  last["text"] then 3 else 0)
         end
     end
 
@@ -289,6 +281,7 @@ return function(Iris: Types.Internal, widgets: Types.WidgetUtility)
             thisWidget._info = info
             local assetType = info.AssetType and Enum.AssetType:FromName(info.AssetType)
             print("RESULT:", info.Name, info, msg, assetType)
+            -- print(debug.traceback())
 
             if info.Owned then
                 table.insert(badges, { image = "rbxassetid://100973128124676" })
@@ -325,6 +318,59 @@ return function(Iris: Types.Internal, widgets: Types.WidgetUtility)
         buildBadges(thisWidget)
     end
 
+    -- "layered:123:ff0000|456|789:abc" → { {id=123, tint=Color3(1,0,0)}, {id=456}, {id=789, tint=...} }
+    local function parseLayered(spec: string): { { id: number, tint: Color3? } }
+        local body = spec:sub(9)
+        local result = {}
+        for segment in body:gmatch("[^|]+") do
+            local idStr, colorHex = segment:match("^(%d+):?(%x*)$")
+            if idStr then
+                local tint: Color3? = if colorHex and #colorHex > 0 then Color3.fromHex(colorHex) else nil
+                table.insert(result, { id = tonumber(idStr), tint = tint })
+            end
+        end
+        return result
+    end
+    local function ensureLayerCount(container: Frame, n: number): { ImageLabel }
+        local layers: { ImageLabel } = {}
+        for _, child in container:GetChildren() do
+            if child:IsA("ImageLabel") then
+                table.insert(layers, child)
+            end
+        end
+        table.sort(layers, function(a, b)
+            return (tonumber(a.Name:match("^Layer_(%d+)$") or "0")
+                < tonumber(b.Name:match("^Layer_(%d+)$") or "0"))
+        end)
+
+        for i = n + 1, #layers do
+            layers[i]:Destroy()
+            layers[i] = nil
+        end
+
+        for i = #layers + 1, n do
+            local L = Instance.new("ImageLabel")
+            L.Name = "Layer_" .. i
+            L.BackgroundTransparency = 1
+            L.BorderSizePixel = 0
+            L.Size = UDim2.fromScale(1, 1)
+            L.ScaleType = Enum.ScaleType.Fit
+            L.ZIndex = i
+            L.Parent = container
+            layers[i] = L
+        end
+        return layers
+    end
+
+    local ASSET_TILE_COLORS = {
+        Color               = Color3.fromRGB(0, 0, 0),
+        Transparency        = 0.15,
+        HoveredColor        = Color3.fromRGB(33, 33, 33),
+        HoveredTransparency = 0.05,
+        ActiveColor         = Color3.fromRGB(33, 58, 84),
+        ActiveTransparency  = 0,
+    }
+
     --stylua: ignore
     Iris.WidgetConstructor("AssetTile", widgets.extend(abstractImage, {
         Events = {
@@ -345,15 +391,6 @@ return function(Iris: Types.Internal, widgets: Types.WidgetUtility)
             end),
         },
         Generate = function(thisWidget: Types.ImageButton)
-            local ASSET_TILE_COLORS = {
-                Color               = Color3.fromRGB(0, 0, 0),
-                Transparency        = 0.15,
-                HoveredColor        = Color3.fromRGB(33, 33, 33),
-                HoveredTransparency = 0.05,
-                ActiveColor         = Color3.fromRGB(33, 58, 84),
-                ActiveTransparency  = 0,
-            }
-
             local Button = Instance.new("ImageButton")
             Button.Name = "Iris_AssetTile"
             Button.BackgroundColor3       = ASSET_TILE_COLORS.Color
@@ -372,15 +409,14 @@ return function(Iris: Types.Internal, widgets: Types.WidgetUtility)
                 widgets.UICorner(Button, Iris._config.FrameRounding)
             end
 
-            local Image = Instance.new("ImageLabel")
-            Image.Name = "ImageLabel"
-            Image.BackgroundTransparency = 1
-            Image.BorderSizePixel = 0
-            Image.ImageColor3 = Iris._config.ImageColor
-            Image.ImageTransparency = Iris._config.ImageTransparency
-            Image.Size = UDim2.fromScale(1, 1)
-            Image.ScaleType = Enum.ScaleType.Fit
-            Image.Parent = Button
+            local LayerContainer = Instance.new("Frame")
+            LayerContainer.Name = "LayerContainer"
+            LayerContainer.BackgroundTransparency = 1
+            LayerContainer.BorderSizePixel = 0
+            LayerContainer.Size = UDim2.fromScale(1, 1)
+            LayerContainer.ClipsDescendants = true
+            LayerContainer.ZIndex = 0
+            LayerContainer.Parent = Button
 
             -- Заготовка под будущие hover-кнопки (корзина, «надеть», описание).
             -- Пока пустая и невидимая; логика появится в следующих итерациях.
@@ -422,7 +458,9 @@ return function(Iris: Types.Internal, widgets: Types.WidgetUtility)
             BadgeLayout.SortOrder = Enum.SortOrder.LayoutOrder
             BadgeLayout.Parent = BadgePill
 
-            widgets.applyInteractionHighlights("Background", Button, Button, ASSET_TILE_COLORS)
+            widgets.applyInteractionHighlights("Background", Button, Button, ASSET_TILE_COLORS, function()
+                return not thisWidget._isLayered
+            end)
 
             thisWidget._badges = {
                 { image = "rbxassetid://71273611803297", ["rect"] = Rect.new(176, 480, 176+16, 480+16), }
@@ -432,54 +470,170 @@ return function(Iris: Types.Internal, widgets: Types.WidgetUtility)
         end,
         Update = function(thisWidget: Types.ImageButton)
             local Button = thisWidget.Instance :: ImageButton
-            local Image: ImageLabel = Button.ImageLabel
+            local container = Button.LayerContainer :: Frame
 
             Button.Size = thisWidget.arguments.Size or UDim2.fromOffset(150, 150)
 
             local imgArg = thisWidget.arguments.Image
-            if type(imgArg) == "number" then
-                -- Determine thumb resolution based on Size argument
-                local size = getImageSize(Button)
-                local thumbSize = if size > 150 then 420 else 150
-                Image.Image = string.format("rbxthumb://type=Asset&id=%d&w=%d&h=%d", imgArg, thumbSize, thumbSize)
+            local thumbSize = if getImageSize(Button) > 150 then 420 else 150
+            local layers: { ImageLabel }
+            local infoId: number? = nil
+            local isBundle = false
+            local isLayered = false
 
-                if thisWidget.arguments.LoadAssetInfo ~= false then
-                    Utils.NetAPI.getAssetInfo(imgArg, function(ok: boolean, info: { [string]: any }, msg: string?)
-                        assetInfoHandler(thisWidget, ok, info, msg)
-                    end)
-                end
+            if type(imgArg) == "number" then
+                layers = ensureLayerCount(container, 1)
+                layers[1].Image = string.format("rbxthumb://type=Asset&id=%d&w=%d&h=%d", imgArg, thumbSize, thumbSize)
+                layers[1].ImageColor3 = Iris._config.ImageColor
+                layers[1].ImageTransparency = Iris._config.ImageTransparency
+                infoId = imgArg
+
             elseif type(imgArg) == "string" and imgArg:sub(1, 7) == "bundle:" then
                 local bundleId = tonumber(imgArg:sub(8))
+                layers = ensureLayerCount(container, 1)
+                layers[1].Image = string.format("rbxthumb://type=BundleThumbnail&id=%d&w=%d&h=%d", bundleId, thumbSize, thumbSize)
+                layers[1].ImageColor3 = Iris._config.ImageColor
+                layers[1].ImageTransparency = Iris._config.ImageTransparency
+                infoId = bundleId
+                isBundle = true
 
-                local size = getImageSize(Button)
-                local thumbSize = if size > 150 then 420 else 150
-                Image.Image = string.format("rbxthumb://type=BundleThumbnail&id=%d&w=%d&h=%d", bundleId, thumbSize, thumbSize)
+            elseif type(imgArg) == "string" and imgArg:sub(1, 8) == "layered:" then
+                local specs = parseLayered(imgArg)
+                layers = ensureLayerCount(container, #specs)
+                for i, s in ipairs(specs) do
+                    local L = layers[i]
+                    L.Image = "rbxassetid://" .. s.id
+                    L.ImageColor3 = s.tint or Iris._config.ImageColor
+                    L.ImageTransparency = Iris._config.ImageTransparency
+                end
+                if #specs > 0 then
+                    infoId = specs[1].id
+                end
+                isLayered = true
 
-                if thisWidget.arguments.LoadAssetInfo ~= false then
-                    Utils.NetAPI.getBundleInfo(bundleId, function(ok: boolean, info: { [string]: any }, msg: string?)
+            else
+                layers = ensureLayerCount(container, 1)
+                layers[1].Image = widgets.ICONS.UNKNOWN_TEXTURE
+                layers[1].ImageColor3 = Iris._config.ImageColor
+                layers[1].ImageTransparency = Iris._config.ImageTransparency
+            end
+
+            -- Общие свойства для всех активных слоёв
+            for _, L in ipairs(layers) do
+                if thisWidget.arguments.ScaleType then
+                    L.ScaleType = thisWidget.arguments.ScaleType
+                end
+                if thisWidget.arguments.Rect then
+                    L.ImageRectOffset = thisWidget.arguments.Rect.Min
+                    L.ImageRectSize = Vector2.new(
+                        thisWidget.arguments.Rect.Width,
+                        thisWidget.arguments.Rect.Height)
+                end
+                if thisWidget.arguments.ResampleMode then
+                    L.ResampleMode = thisWidget.arguments.ResampleMode
+                end
+            end
+
+            thisWidget._isLayered = isLayered
+            local stroke = Button:FindFirstChildOfClass("UIStroke")
+            if isLayered then
+                Button.BackgroundTransparency = 1
+                if stroke then stroke.Transparency = 1 end
+            else
+                Button.BackgroundTransparency = ASSET_TILE_COLORS.Transparency
+                if stroke then stroke.Transparency = Iris._config.BorderTransparency end
+            end
+
+            if thisWidget.arguments.LoadAssetInfo ~= false and infoId then
+                if isBundle then
+                    Utils.NetAPI.getBundleInfo(infoId, function(ok, info, msg)
+                        assetInfoHandler(thisWidget, ok, info, msg)
+                    end)
+                else
+                    Utils.NetAPI.getAssetInfo(infoId, function(ok, info, msg)
                         assetInfoHandler(thisWidget, ok, info, msg)
                     end)
                 end
-            else
-                Image.Image = widgets.ICONS.UNKNOWN_TEXTURE
-            end
-
-            if thisWidget.arguments.ScaleType then
-                Image.ScaleType = thisWidget.arguments.ScaleType
-            end
-
-            if thisWidget.arguments.Rect then
-                Image.ImageRectOffset = thisWidget.arguments.Rect.Min
-                Image.ImageRectSize = Vector2.new(thisWidget.arguments.Rect.Width, thisWidget.arguments.Rect.Height)
-            end
-
-            if thisWidget.arguments.ResampleMode then
-                Image.ResampleMode = thisWidget.arguments.ResampleMode
             end
 
             if thisWidget.arguments.LoadAssetInfo ~= false then
                 buildBadges(thisWidget)
             end
+        end,
+    } :: Types.WidgetClass))
+
+    --stylua: ignore
+    Iris.WidgetConstructor("SpectrumImage", widgets.extend(abstractImage, {
+        Events = {
+            ["hovered"] = widgets.EVENTS.hover(function(thisWidget)
+                return thisWidget.Instance
+            end),
+        },
+        Generate = function(thisWidget)
+            local Image = Instance.new("ImageLabel")
+            Image.Name = "Iris_SpectrumImage"
+            Image.BackgroundTransparency = 1
+            Image.BorderSizePixel = 0
+            Image.ImageColor3 = Iris._config.ImageColor
+            Image.ImageTransparency = Iris._config.ImageTransparency
+            Image.ScaleType = Enum.ScaleType.Stretch
+
+            widgets.applyFrameStyle(Image, true)
+
+            local spec = Utils.Spectrum.new(0)
+            thisWidget._spec = spec
+            thisWidget._lastAssetId = 0
+
+            thisWidget._conn = RunService.Heartbeat:Connect(function(td: number)
+                local abs = Image.AbsoluteSize
+                if abs.X >= 1 and abs.Y >= 1 then
+                    local w = math.min(math.round(abs.X), 1024)
+                    local h = math.min(math.round(abs.Y), 1024)
+                    if w ~= thisWidget._lastAbsW or h ~= thisWidget._lastAbsH then
+                        thisWidget._lastAbsW = w
+                        thisWidget._lastAbsH = h
+                        spec:Resize(w, h)
+                        Image.ImageContent = spec:GetImageContent()
+                    end
+                end
+            end)
+
+            return Image
+        end,
+        Update = function(thisWidget)
+            local Image = thisWidget.Instance :: ImageLabel
+            local spec = thisWidget._spec
+
+            Image.Size = thisWidget.arguments.Size
+
+            if thisWidget.arguments.ScaleType then
+                Image.ScaleType = thisWidget.arguments.ScaleType
+            end
+            if thisWidget.arguments.ResampleMode then
+                Image.ResampleMode = thisWidget.arguments.ResampleMode
+            end
+
+            local assetId = thisWidget.arguments.Image
+            if type(assetId) == "number" and assetId ~= thisWidget._lastAssetId then
+                thisWidget._lastAssetId = assetId
+                if assetId > 0 then
+                    spec:SetAsset(assetId)
+                    spec:Play()
+                else
+                    spec:Pause()
+                end
+            end
+        end,
+        Discard = function(thisWidget)
+            if thisWidget._conn then
+                thisWidget._conn:Disconnect()
+                thisWidget._conn = nil
+            end
+            if thisWidget._spec then
+                thisWidget._spec:Destroy()
+                thisWidget._spec = nil
+            end
+            thisWidget.Instance:Destroy()
         end,
     } :: Types.WidgetClass))
 end

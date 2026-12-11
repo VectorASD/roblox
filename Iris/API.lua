@@ -781,6 +781,8 @@ return function(Iris: Types.Iris)
     ]=]
     Iris.AssetTile = wrapper("AssetTile")
 
+    Iris.SpectrumImage = wrapper("SpectrumImage")
+
     --[[
         ---------------------------------
             [SECTION] Tree Widget API

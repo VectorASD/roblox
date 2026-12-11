@@ -301,8 +301,9 @@ export type Image = Widget & {
 
 -- ooops, may have overriden a Roblox type, and then got a weird type message
 -- let's just hope I don't have to use a Roblox ImageButton type anywhere by name in this file
-export type ImageButton = Image & Clicked & RightClicked & DoubleClicked & CtrlClicked
-export type AssetTile   = Image & Clicked & RightClicked & DoubleClicked & CtrlClicked
+export type ImageButton   = Image & Clicked & RightClicked & DoubleClicked & CtrlClicked
+export type AssetTile     = Image & Clicked & RightClicked & DoubleClicked & CtrlClicked
+export type SpectrumImage = Image
 
 -- Tree
 

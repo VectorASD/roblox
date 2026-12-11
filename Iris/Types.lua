@@ -45,6 +45,7 @@ export type Image = WidgetTypes.Image
 export type ImageButton = WidgetTypes.ImageButton
 export type AssetTile = WidgetTypes.AssetTile
 export type Tree = WidgetTypes.Tree
+export type SpectrumImage = WidgetTypes.SpectrumImage
 export type CollapsingHeader = WidgetTypes.CollapsingHeader
 export type TabBar = WidgetTypes.TabBar
 export type Tab = WidgetTypes.Tab
@@ -598,6 +599,7 @@ export type Iris = {
     Image: WidgetCall<Image, WidgetArguments, nil>,
     ImageButton: WidgetCall<ImageButton, WidgetArguments, nil>,
     AssetTile: WidgetCall<AssetTile, WidgetArguments, nil>,
+    SpectrumImage: WidgetCall<SpectrumImage, WidgetArguments, nil>,
 
     -- Table Widget Api
     Table: WidgetCall<Table, WidgetArguments, WidgetStates?>,
